@@ -374,6 +374,8 @@ qboolean DownSampleWav(wavinfo_t *info, byte *wav, int wavlength, int newkhz, by
 
     if (!data_p || strncmp((const char *)data_p + 8, "WAVE", 4u)) {
         Com_DPrintf("Missing RIFF/WAVE chunks\n");
+        Z_Free(*newdata);
+        *newdata = NULL;
         return 0;
     }
 
@@ -381,6 +383,8 @@ qboolean DownSampleWav(wavinfo_t *info, byte *wav, int wavlength, int newkhz, by
     FindChunk("fmt ");
     if (!data_p) {
         Com_DPrintf("Missing fmt chunk\n");
+        Z_Free(*newdata);
+        *newdata = NULL;
         return 0;
     }
 
@@ -391,6 +395,8 @@ qboolean DownSampleWav(wavinfo_t *info, byte *wav, int wavlength, int newkhz, by
     FindChunk("data");
     if (!data_p) {
         Com_DPrintf("Missing data chunk\n");
+        Z_Free(*newdata);
+        *newdata = NULL;
         return 0;
     }
 

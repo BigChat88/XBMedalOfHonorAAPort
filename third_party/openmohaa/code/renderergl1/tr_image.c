@@ -3097,6 +3097,15 @@ R_FreeImage
 */
 void R_FreeImage(image_t* image) {
 	if (image->texnum) {
+#ifdef NXDK
+		// OGX MOHAA: the next image can get this same number, and GL_Bind would take it
+		// for the one already bound and skip the bind: its upload would be lost
+		for (size_t i = 0; i < ARRAY_LEN(glState.currenttextures); i++) {
+			if (glState.currenttextures[i] == image->texnum) {
+				glState.currenttextures[i] = -1;
+			}
+		}
+#endif
 		qglDeleteTextures(1, &image->texnum);
 	}
 

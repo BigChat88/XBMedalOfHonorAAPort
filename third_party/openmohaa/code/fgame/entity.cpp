@@ -4104,8 +4104,10 @@ void Entity::BroadcastAIEvent(Event *ev)
             sTypeName = ev->GetString(1);
             iType     = G_AIEventTypeFromString(sTypeName);
 
-            rad = ev->NumArgs() <= 1 ? G_AIEventRadius(iType) : ev->GetFloat(2);
         }
+
+        // Fixed in OGX MOHAA: without arguments the radius was never set
+        rad = ev->NumArgs() <= 1 ? G_AIEventRadius(iType) : ev->GetFloat(2);
 
         BroadcastAIEvent(iType, rad);
     }

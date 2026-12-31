@@ -801,8 +801,20 @@ GL_API void glGenTextures(GLsizei num, GLuint *out) {
 GL_API void glDeleteTextures(GLsizei num, const GLuint *ids) {
   pbgl_frame_sync();
   for (GLsizei i = 0; i < num; ++i) {
-    if (ids[i] < tex_cap)
-      tex_free(textures + ids[i]);
+    if (ids[i] == 0 || ids[i] >= tex_cap)
+      continue; // 0 is the default texture, which can't be deleted
+    // OGX MOHAA: deleting a bound texture unbinds it. Upstream left the unit pointing
+    // at the slot, and drawing with memory that could already have another owner
+    for (GLuint u = 0; u < TEXUNIT_COUNT; ++u) {
+      if (pbgl.tex[u].tex == textures + ids[i]) {
+        pbgl.tex[u].tex = NULL;
+        pbgl.tex[u].enabled = GL_FALSE;
+        pbgl.tex[u].dirty = GL_TRUE;
+        pbgl.state_dirty = pbgl.tex_any_dirty = GL_TRUE;
+        pbgl.texenv_dirty = GL_TRUE;
+      }
+    }
+    tex_free(textures + ids[i]);
   }
   tex_count -= num;
 }

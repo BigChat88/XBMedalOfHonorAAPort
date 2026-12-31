@@ -52,6 +52,20 @@ texture units pointing at the freed one (heap corruption on the next bind); `pbg
 `tex_count`; `DecodeFrameValue` read past the last key frame; `Skeletor_XboxPackAnim` could free an unset pointer in
 channels that the loader skips; `R_CountTextureMemory` only counted the last texture.
 
+Second pass (2026-12-31), looking for crashes that don't always happen. Found by reading and with clang's warnings
+(`-Wsometimes-uninitialized -Wframe-larger-than`...); **none has been tied to a crash seen on a console**:
+
+- The audio thread got a 1 MB stack (the size of the main one, all of it committed); 64 KB now: ~960 KB more.
+- Deleting a texture left it bound in pbgl, and `GL_Bind` could take the next image with the same number for the one
+  already bound and lose its upload.
+- `S_UpdateEntity` accepted entity 1024 and wrote past `s_entity`; the morph cache had no limit check; the sprite
+  index wrapped at the scene's limit instead of the array's.
+- Leaks when a WAV can't be downsampled and when an MP3 is empty.
+- Values used without being set: the radius of an AI event without arguments, a grenade toss, who a voice belongs to
+  and an unknown pain location. The AI's behaviour depended on what was in the stack.
+- Not changed, to keep in mind: more than 128 server commands without an answer (`MAX_RELIABLE_COMMANDS`, 512
+  upstream) drop the player with "Server command overflow". 256 would cost ~0.75 MB.
+
 Measured on 2026-10-23 with OpenMoHAA v0.82.1 **x86** (32-bit pointers, as on Xbox), with the data from the original CD
 plus patch 1.11. All 35 single-player maps were loaded and `meminfo` and `imagelist` were run after about 4000 frames.
 

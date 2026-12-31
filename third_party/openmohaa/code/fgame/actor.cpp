@@ -9398,7 +9398,7 @@ Handles voice sound.
 */
 void Actor::VoiceSound(int iType, vec3_t sound_origin, float fDistSquared, float fMaxDistSquared, Entity *originator)
 {
-    bool bFriendly;
+    bool bFriendly = false;
 
     if (m_ThinkStates[THINKLEVEL_IDLE] != THINKSTATE_IDLE && m_ThinkStates[THINKLEVEL_IDLE] != THINKSTATE_CURIOUS) {
         return;
@@ -12055,7 +12055,7 @@ Actor::EventCalcGrenadeToss
 */
 void Actor::EventCalcGrenadeToss(Event *ev)
 {
-    bool bSuccess;
+    bool bSuccess = false;
 
     if (ev->NumArgs() > 1) {
         bSuccess = ev->GetBoolean(2);

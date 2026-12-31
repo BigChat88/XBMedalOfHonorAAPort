@@ -1243,7 +1243,9 @@ void R_AddSpriteSurf(surfaceType_t* surface, shader_t* shader, float zDistance)
 		zDistance = MAX_SPRITE_DIST_SQUARED;
 	}
 
-	index = tr.refdef.numSpriteSurfs % MAX_SPRITES;
+	// OGX MOHAA: the size of the array. MAX_SPRITES is per scene, and with several scenes or
+	// views in a frame the index wrapped early and old surfaces were sorted and drawn
+	index = tr.refdef.numSpriteSurfs % MAX_SPRITESURFS;
     tr.refdef.spriteSurfs[index].sort = (int)(MAX_SPRITE_DIST_SQUARED - zDistance) | (shader->sortedIndex << QSORT_SHADERNUM_SHIFT);
     tr.refdef.spriteSurfs[index].surface = surface;
     tr.refdef.numSpriteSurfs++;
