@@ -712,8 +712,10 @@ GLboolean pbgl_tex_init(void) {
 }
 
 void pbgl_tex_free(void) {
-  for (GLuint i = 0; i < tex_count; ++i) {
-    if (textures[i].used)
+  // OGX MOHAA: ids are spread over [0, tex_cap): stopping at tex_count leaked the
+  // textures past it. Texture 0 (the default one) isn't marked as used.
+  for (GLuint i = 0; i < tex_cap; ++i) {
+    if (textures[i].data)
       pbgl_mem_free(textures[i].data);
   }
   if (pbgl.shared_palette_mem) {
@@ -723,6 +725,7 @@ void pbgl_tex_free(void) {
   }
   free(textures);
   textures = NULL;
+  tex_count = tex_cap = 0;
 }
 
 GLuint pbgl_tex_get_cap(void) {
@@ -762,6 +765,13 @@ GL_API void glGenTextures(GLsizei num, GLuint *out) {
   if (cnt < num) {
     const GLuint step = umax(TEX_ALLOC_STEP, num);
 
+    // OGX MOHAA: the texture units point into the table, which can move. Upstream left
+    // them pointing at the freed one: the next glBindTexture wrote there, corrupting
+    // the heap, and the unit went on drawing with whatever was in that memory.
+    GLint bound[TEXUNIT_COUNT];
+    for (GLuint i = 0; i < TEXUNIT_COUNT; ++i)
+      bound[i] = pbgl.tex[i].tex ? pbgl.tex[i].tex - textures : -1;
+
     texture_t *newtex = realloc(textures, sizeof(texture_t) * (tex_cap + step));
     if (!newtex) {
       pbgl_set_error(GL_OUT_OF_MEMORY);
@@ -769,6 +779,10 @@ GL_API void glGenTextures(GLsizei num, GLuint *out) {
     }
 
     textures = newtex;
+    for (GLuint i = 0; i < TEXUNIT_COUNT; ++i) {
+      if (bound[i] >= 0)
+        pbgl.tex[i].tex = textures + bound[i];
+    }
     memset(&textures[tex_cap], 0, step * sizeof(texture_t));
 
     for (GLuint i = tex_cap; cnt < num; ++cnt, ++i) {
@@ -1122,7 +1136,10 @@ GL_API void glTexParameteri(GLenum target, GLenum pname, GLint param) {
     case GL_TEXTURE_WRAP_R:             tex->gl.wrap_r = param; break;
     case GL_GENERATE_MIPMAP:            tex->gl.gen_mipmap = param; break;
     case GL_TEXTURE_MAX_ANISOTROPY_EXT: break; // TODO
-    case GL_EXPECT_MIPMAPS_PBGL:        tex->mipmap_expected = !!param; break;
+    case GL_EXPECT_MIPMAPS_PBGL:
+      // OGX MOHAA: only for the next allocation, and the texture has no size yet
+      tex->mipmap_expected = !!param;
+      return;
     default:
       pbgl_set_error(GL_INVALID_ENUM);
       break;

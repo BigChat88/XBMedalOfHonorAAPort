@@ -25,6 +25,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "q_shared.h"
 #include "qcommon.h"
 #include "skeletor.h"
+#ifdef NXDK
+#include "skeletor_xbox_keys.h"
+#endif
 
 char            *skelBone_Names[8];
 ChannelNameTable skeletor_c::m_channelNames;
@@ -166,36 +169,15 @@ void SkeletorLoadBonesFromBuffer(skelChannelList_c *boneList, skelHeaderGame_t *
 float *DecodeRLEPosValue(skanChannelHdr *channelFrames, int desiredFrameNum)
 {
 #ifdef NXDK
-    // packed frames (Skeletor_XboxPackAnim): decode into a scratch vector,
-    // the callers use it right away
-    static vec3_t                 pos;
-    const skanGameFramePosPacked *frames = (const skanGameFramePosPacked *)channelFrames->ary_frames;
-    const skanGameFramePosPacked *found;
-    const float                   scale  = ((const float *)frames)[-1];
-    int                           n;
-    int                           lo = 0, hi = channelFrames->nFramesInChannel;
+    // key frames (Skeletor_XboxPackAnim): decode into a scratch vector, the callers
+    // use it right away
+    static vec3_t        pos;
+    const skanXboxKey_t *keys = (const skanXboxKey_t *)channelFrames->ary_frames;
 
-    // OGX MOHAA: the first key frame at or after the wanted one. This runs for each
-    // bone and blended animation of every model on every frame, and walking the
-    // list from the start cost most in the long animations of the scripted scenes.
-    while (lo < hi) {
-        const int mid = (lo + hi) >> 1;
-        if (frames[mid].nFrameNum >= desiredFrameNum) {
-            hi = mid;
-        } else {
-            lo = mid + 1;
-        }
-    }
-    n     = lo;
-    found = frames + lo;
-    if (n == channelFrames->nFramesInChannel) {
-        found--; // past the last key frame
-    }
-    if (found->nFrameNum > desiredFrameNum) {
-        found = &frames[found->nPrevFrameIndex];
-    }
-    for (n = 0; n < 3; n++) {
-        pos[n] = found->p[n] * scale;
+    XboxKeys_Sample(keys, channelFrames->nFramesInChannel, desiredFrameNum, pos);
+    if (channelFrames->nFramesInChannel > 0) {
+        const float scale = ((const float *)keys)[-1];
+        VectorScale(pos, scale, pos);
     }
     return pos;
 #else
@@ -224,38 +206,14 @@ float *DecodeRLEPosValue(skanChannelHdr *channelFrames, int desiredFrameNum)
 float *DecodeRLERotValue(skanChannelHdr *channelFrames, int desiredFrameNum)
 {
 #ifdef NXDK
-    // packed frames (Skeletor_XboxPackAnim): decode into a scratch quaternion,
-    // the callers use it right away
-    static vec4_t                 quat;
-    const skanGameFrameRotPacked *frames = (const skanGameFrameRotPacked *)channelFrames->ary_frames;
-    const skanGameFrameRotPacked *found;
-    int                           n;
-    int                           lo = 0, hi = channelFrames->nFramesInChannel;
+    // see DecodeRLEPosValue
+    static vec4_t quat;
+    vec3_t        v;
 
-    // OGX MOHAA: see DecodeRLEPosValue
-    while (lo < hi) {
-        const int mid = (lo + hi) >> 1;
-        if (frames[mid].nFrameNum >= desiredFrameNum) {
-            hi = mid;
-        } else {
-            lo = mid + 1;
-        }
-    }
-    n     = lo;
-    found = frames + lo;
-    if (n == channelFrames->nFramesInChannel) {
-        found--; // past the last key frame: same as the float path's last frame
-    }
-    if (found->nFrameNum > desiredFrameNum) {
-        found = &frames[found->nPrevFrameIndex];
-    }
-    for (n = 0; n < 3; n++) {
-        quat[n] = found->q[n] * (1.0f / 32767.0f);
-    }
-    {
-        const float ww = 1.0f - quat[0] * quat[0] - quat[1] * quat[1] - quat[2] * quat[2];
-        quat[3]        = ww > 0.0f ? sqrtf(ww) : 0.0f;
-    }
+    XboxKeys_Sample(
+        (const skanXboxKey_t *)channelFrames->ary_frames, channelFrames->nFramesInChannel, desiredFrameNum, v
+    );
+    XboxKeys_ToQuat(v, quat);
     return quat;
 #else
     skanGameFrame *foundFrame = channelFrames->ary_frames;

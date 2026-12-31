@@ -25,6 +25,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "q_shared.h"
 #include "qcommon.h"
 #include "skeletor.h"
+#ifdef NXDK
+#include "skeletor_xbox_keys.h"
+// OGX MOHAA: the loaders fill whole frames; Skeletor_XboxPackAnim, which always runs
+// after them, keeps what the game reads of each one
+#define ANIM_FRAMES(anim) (*(skelAnimGameFrame_t **)&(anim)->m_frame)
+#else
+#define ANIM_FRAMES(anim) ((anim)->m_frame)
+#endif
 
 qboolean Compress(skelAnimGameFrame_t *current, skelAnimGameFrame_t *last, int channelIndex, int numChannels)
 {
@@ -284,10 +292,10 @@ skeletor_c::ConvertSkelFileToGame(skelAnimDataFileHeader_t *pHeader, int iBuffLe
     enAnim->numFrames       = pHeader->numFrames;
     enAnim->nTotalChannels  = pHeader->numChannels;
     ClearBounds(enAnim->bounds[0], enAnim->bounds[1]);
-    enAnim->m_frame = (skelAnimGameFrame_t *)Skel_Alloc(pHeader->numFrames * sizeof(skelAnimGameFrame_t));
+    ANIM_FRAMES(enAnim) = (skelAnimGameFrame_t *)Skel_Alloc(pHeader->numFrames * sizeof(skelAnimGameFrame_t));
 
     oldFrame = pGameFrame;
-    newFrame = enAnim->m_frame;
+    newFrame = ANIM_FRAMES(enAnim);
 
     for (i = 0; i < pHeader->numFrames; i++) {
         newFrame->bounds[0]  = oldFrame->bounds[0];
@@ -623,7 +631,7 @@ skelAnimDataGameHeader_t *skeletor_c::LoadProcessedAnim(const char *path, void *
     enAnim->bHasMorph       = MSG_ReadByte(&msg) != 0;
 
     newFrame        = (skelAnimGameFrame_t *)Skel_Alloc(enAnim->numFrames * sizeof(skelAnimGameFrame_t));
-    enAnim->m_frame = newFrame;
+    ANIM_FRAMES(enAnim) = newFrame;
 
     for (i = 0; i < enAnim->numFrames; i++) {
         newFrame->bounds[0][0] = MSG_ReadFloat(&msg);
@@ -712,7 +720,7 @@ skelAnimDataGameHeader_t *skeletor_c::LoadProcessedAnimEx(const char *path, void
     }
 
     newFrame        = (skelAnimGameFrame_t *)Skel_Alloc(enAnim->numFrames * sizeof(skelAnimGameFrame_t));
-    enAnim->m_frame = newFrame;
+    ANIM_FRAMES(enAnim) = newFrame;
 
     for (i = 0; i < enAnim->numFrames; i++) {
         newFrame->bounds[0][0] = MSG_ReadFloat(&msg);
@@ -744,112 +752,189 @@ skelAnimDataGameHeader_t *skeletor_c::LoadProcessedAnimEx(const char *path, void
 #ifdef NXDK
 /*
 ==============
+Skeletor_XboxExpandChannel
+
+Fills dense[f] with the frame a channel of a loaded animation gives for every frame f.
+Files written by the game's own tools can have key frames already.
+==============
+*/
+static void Skeletor_XboxExpandChannel(
+    const skanChannelHdr *channel, size_t frameSize, int numFrames, const skanGameFrame **dense
+)
+{
+    const byte *frames = (const byte *)channel->ary_frames;
+    const int   n      = channel->nFramesInChannel;
+    int         at     = 0;
+
+    for (int f = 0; f < numFrames; f++) {
+        const skanGameFrame *found;
+
+        while (at < n - 1 && ((const skanGameFrame *)(frames + at * frameSize))->nFrameNum < f) {
+            at++;
+        }
+        found = (const skanGameFrame *)(frames + at * frameSize);
+        if (found->nFrameNum > f && found->nPrevFrameIndex >= 0 && found->nPrevFrameIndex < n) {
+            found = (const skanGameFrame *)(frames + found->nPrevFrameIndex * frameSize);
+        }
+        dense[f] = found;
+    }
+}
+
+/*
+==============
 Skeletor_XboxPackAnim
 
 OGX MOHAA: moves all the channel frames of a loaded animation into a single
 allocation (one zone block instead of one per channel, ~70000 blocks on a big
-map) and stores rotations and positions as 16-bit fixed point (see
-skanGameFrameRotPacked/skanGameFramePosPacked). Readers: DecodeRLERotValue and
-DecodeRLEPosValue (skeletorbones.cpp); value frames keep their float layout.
-DeallocAnimData frees the single block.
+map) and keeps only the key frames each channel needs. Upstream has code for that
+(Compress), but turned off: "high-end PC don't need to compress".
+- rotations and positions: skeletor_xbox_keys.h, 8 bytes per key. Quaternions are
+  stored with w >= 0 (q and -q are the same rotation, and the blending in
+  GetSlerpValue already flips signs).
+- values (faces): the same layout as in the file, without the repeated values.
+Readers: DecodeRLERotValue, DecodeRLEPosValue (skeletorbones.cpp) and
+DecodeFrameValue (skeletor.cpp). DeallocAnimData frees the block.
 ==============
 */
 void Skeletor_XboxPackAnim(skelAnimDataGameHeader_t *anim)
 {
-    const size_t rotSize   = sizeof(skanGameFrame) - sizeof(skanGameFrame::pChannelData) + sizeof(vec4_t);
-    const size_t posSize   = sizeof(skanGameFrame) - sizeof(skanGameFrame::pChannelData) + sizeof(vec3_t);
-    const size_t valueSize = sizeof(skanGameFrame) - sizeof(skanGameFrame::pChannelData) + sizeof(float);
-    size_t       total     = 0;
-    byte        *pool;
-    int          i, j;
+    const size_t          rotSize   = sizeof(skanGameFrame) - sizeof(skanGameFrame::pChannelData) + sizeof(vec4_t);
+    const size_t          posSize   = sizeof(skanGameFrame) - sizeof(skanGameFrame::pChannelData) + sizeof(vec3_t);
+    const size_t          valueSize = sizeof(skanGameFrame) - sizeof(skanGameFrame::pChannelData) + sizeof(float);
+    const int             numFrames = anim->numFrames > 0 ? anim->numFrames : 0;
+    const int             numChannels = anim->nTotalChannels;
+    skelAnimGameFrame_t  *fullFrames  = ANIM_FRAMES(anim);
+    const skanGameFrame **dense       = NULL;
+    size_t               *offsets     = NULL;
+    byte                 *work        = NULL;
+    size_t                total       = 0;
+    int                   i, j, k;
 
-    for (i = 0; i < anim->nTotalChannels; i++) {
-        const channelType_t type =
-            GetBoneChannelType(anim->channelList.ChannelName(&skeletor_c::m_channelNames, i));
-        const int n = anim->ary_channels[i].nFramesInChannel;
+    anim->xboxChannelData = NULL;
+    anim->flags |= TAF_XBOX_PACKED;
 
-        if (type == CHANNEL_ROTATION) {
-            total += n * sizeof(skanGameFrameRotPacked);
-        } else if (type == CHANNEL_POSITION) {
-            total += sizeof(float) + n * sizeof(skanGameFramePosPacked);
-        } else {
-            total += n * valueSize;
-        }
-        total = (total + 3) & ~3;
+    if (numChannels > 0 && numFrames > 0) {
+        dense   = (const skanGameFrame **)Skel_Alloc(numFrames * sizeof(*dense));
+        offsets = (size_t *)Skel_Alloc(numChannels * sizeof(*offsets));
+        // enough for every frame of every channel; what is left over isn't kept
+        work = (byte *)Skel_Alloc(numChannels * (sizeof(float) + numFrames * sizeof(skanXboxKey_t)));
     }
 
-    pool = total ? (byte *)Skel_Alloc(total) : NULL;
-    total = 0;
-
-    for (i = 0; i < anim->nTotalChannels; i++) {
+    for (i = 0; i < numChannels; i++) {
         skanChannelHdr     *channel = &anim->ary_channels[i];
         const channelType_t type =
             GetBoneChannelType(anim->channelList.ChannelName(&skeletor_c::m_channelNames, i));
-        const int n = channel->nFramesInChannel;
-        byte     *dst = pool ? pool + total : NULL;
+        int n = 0;
 
-        if (type == CHANNEL_ROTATION) {
-            for (j = 0; j < n; j++) {
-                const skanGameFrame    *in   = (const skanGameFrame *)((const byte *)channel->ary_frames + j * rotSize);
-                skanGameFrameRotPacked *out  = (skanGameFrameRotPacked *)dst + j;
-                const float             sign = in->pChannelData[3] < 0 ? -1.0f : 1.0f;
-
-                out->nFrameNum       = in->nFrameNum;
-                out->nPrevFrameIndex = in->nPrevFrameIndex;
-                for (int k = 0; k < 3; k++) {
-                    float v = in->pChannelData[k] * sign;
-                    v       = v > 1.0f ? 1.0f : (v < -1.0f ? -1.0f : v);
-                    out->q[k] = (short)(v * 32767.0f + (v >= 0 ? 0.5f : -0.5f));
-                }
+        if (type == CHANNEL_NONE) {
+            // the loaders don't always set these, and nothing reads them
+            channel->ary_frames       = NULL;
+            channel->nFramesInChannel = 0;
+            if (offsets) {
+                offsets[i] = total;
             }
-            total += n * sizeof(skanGameFrameRotPacked);
-        } else if (type == CHANNEL_POSITION) {
-            float maxAbs = 0.0f, scale;
+            continue;
+        }
 
-            for (j = 0; j < n; j++) {
-                const skanGameFrame *in = (const skanGameFrame *)((const byte *)channel->ary_frames + j * posSize);
-                for (int k = 0; k < 3; k++) {
-                    const float a = fabs(in->pChannelData[k]);
-                    if (a > maxAbs) {
-                        maxAbs = a;
+        if (work && channel->ary_frames && channel->nFramesInChannel > 0) {
+            if (type == CHANNEL_ROTATION) {
+                skanXboxKey_t *keys = (skanXboxKey_t *)(work + total);
+
+                Skeletor_XboxExpandChannel(channel, rotSize, numFrames, dense);
+                for (j = 0; j < numFrames; j++) {
+                    const float *q    = dense[j]->pChannelData;
+                    const float  sign = q[3] < 0 ? -32767.0f : 32767.0f;
+
+                    keys[j].nFrameNum = j;
+                    for (k = 0; k < 3; k++) {
+                        keys[j].v[k] = XboxKeys_Round(q[k] * sign);
                     }
                 }
-            }
-            scale = maxAbs > 0.0f ? maxAbs / 32767.0f : 1.0f;
-            if (dst) {
-                *(float *)dst = scale;
-                dst += sizeof(float);
-            }
-            for (j = 0; j < n; j++) {
-                const skanGameFrame    *in  = (const skanGameFrame *)((const byte *)channel->ary_frames + j * posSize);
-                skanGameFramePosPacked *out = (skanGameFramePosPacked *)dst + j;
+                n          = XboxKeys_Reduce(keys, numFrames, true, XBOX_KEYS_ROT_TOLERANCE * 32767.0f);
+                offsets[i] = total;
+                total += n * sizeof(*keys);
+            } else if (type == CHANNEL_POSITION) {
+                skanXboxKey_t *keys   = (skanXboxKey_t *)(work + total + sizeof(float));
+                float          maxAbs = 0.0f, scale;
 
-                out->nFrameNum       = in->nFrameNum;
-                out->nPrevFrameIndex = in->nPrevFrameIndex;
-                for (int k = 0; k < 3; k++) {
-                    const float v = in->pChannelData[k] / scale;
-                    out->p[k]     = (short)(v + (v >= 0 ? 0.5f : -0.5f));
+                Skeletor_XboxExpandChannel(channel, posSize, numFrames, dense);
+                for (j = 0; j < numFrames; j++) {
+                    for (k = 0; k < 3; k++) {
+                        const float a = fabs(dense[j]->pChannelData[k]);
+                        if (a > maxAbs) {
+                            maxAbs = a;
+                        }
+                    }
                 }
+                scale                    = maxAbs > 0.0f ? maxAbs / 32767.0f : 1.0f;
+                *(float *)(work + total) = scale;
+                for (j = 0; j < numFrames; j++) {
+                    keys[j].nFrameNum = j;
+                    for (k = 0; k < 3; k++) {
+                        keys[j].v[k] = XboxKeys_Round(dense[j]->pChannelData[k] / scale);
+                    }
+                }
+                n          = XboxKeys_Reduce(keys, numFrames, false, XBOX_KEYS_POS_TOLERANCE / scale);
+                offsets[i] = total + sizeof(float);
+                total += sizeof(float) + n * sizeof(*keys);
+            } else {
+                byte *values = work + total;
+
+                Skeletor_XboxExpandChannel(channel, valueSize, numFrames, dense);
+                for (j = 0; j < numFrames; j++) {
+                    const float    value = dense[j]->pChannelData[0];
+                    skanGameFrame *out   = (skanGameFrame *)(values + n * valueSize);
+
+                    if (n && ((skanGameFrame *)(values + (n - 1) * valueSize))->pChannelData[0] == value) {
+                        continue;
+                    }
+                    out->nFrameNum       = j;
+                    out->nPrevFrameIndex = n ? n - 1 : 0;
+                    out->pChannelData[0] = value;
+                    n++;
+                }
+                offsets[i] = total;
+                total += n * valueSize;
             }
-            total += sizeof(float) + n * sizeof(skanGameFramePosPacked);
-        } else {
-            const size_t size = n * (type == CHANNEL_POSITION ? posSize : valueSize);
-            if (size) {
-                memcpy(dst, channel->ary_frames, size);
-            }
-            total += size;
+        } else if (offsets) {
+            offsets[i] = total;
         }
-        total = (total + 3) & ~3;
 
         if (channel->ary_frames) {
             Skel_Free(channel->ary_frames);
         }
-        channel->ary_frames = (skanGameFrame *)dst;
+        channel->ary_frames       = NULL;
+        channel->nFramesInChannel = n;
     }
 
-    // the first channel starts the block, after the scale if it is a position
-    // channel (DeallocAnimData frees it from there)
-    anim->flags |= TAF_XBOX_PACKED;
+    if (dense) {
+        Skel_Free(dense);
+    }
 
+    if (total) {
+        anim->xboxChannelData = (byte *)Skel_Alloc(total);
+        memcpy(anim->xboxChannelData, work, total);
+        for (i = 0; i < numChannels; i++) {
+            if (anim->ary_channels[i].nFramesInChannel) {
+                anim->ary_channels[i].ary_frames = (skanGameFrame *)(anim->xboxChannelData + offsets[i]);
+            }
+        }
+    }
+    if (work) {
+        Skel_Free(work);
+        Skel_Free(offsets);
+    }
+
+    if (fullFrames) {
+        skelAnimXboxFrame_t *frames = (skelAnimXboxFrame_t *)Skel_Alloc(numFrames * sizeof(*frames));
+
+        for (i = 0; i < numFrames; i++) {
+            frames[i].radius     = fullFrames[i].radius;
+            frames[i].delta      = fullFrames[i].delta;
+            frames[i].angleDelta = fullFrames[i].angleDelta;
+        }
+        Skel_Free(fullFrames);
+        anim->m_frame = frames;
+    }
 }
 #endif

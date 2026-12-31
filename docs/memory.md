@@ -34,6 +34,24 @@ Cuts applied relative to OpenMoHAA on PC (all under `#ifdef NXDK`):
 | Briefing slides | DXT1 (54 images of 512x512 at 32 bits) | ~13 MB per briefing → ~2 MB |
 | Single-player BSS | Temporary connection `client_t` on the heap; bans, server queries and network statistics reduced to one element | ~830 KB |
 
+Memory pass (2026-12-31). Built and linked, and the animation code tested on a PC with AddressSanitizer
+(`xbox/mohaa/tests/run-animkeys-test.sh` has the part without engine code); **not measured yet in xemu or on a console**:
+
+| What | How | Saving |
+|---|---|---|
+| Animation key frames | Upstream keeps every frame of every channel (`Compress` starts with `return false`). `Skeletor_XboxPackAnim` now keeps only the frames that can't be interpolated from their neighbours (error under 0.0003 in a quaternion, 0.01 units in a position), 8 bytes per key instead of 10, and value channels without repeats | At least 20% of rotations and positions; the rest depends on how much the animations move. Check the `skeletor` pool in `meminfo` |
+| Animation frame headers | 20 bytes per frame instead of 48 (the per frame bounds are never read) | 28 bytes per frame |
+| Model surfaces | `dtikisurface_t` with 64 character names: the parser's own limit (`MAX_RES_NAME`), so nothing is cut | 1308 -> 348 bytes per surface of every model |
+| Static tables | `tr.images` 2048 -> 1280 entries and 256 -> 128 character names, `MAX_SHADERS` 16384 -> 4096 | 508 KB of BSS (measured in the link map) |
+| Shader text | Kept in a block of its compressed size | Printed at boot ("Shader text: ...") |
+| Menu backgrounds | From 512x256 up, DXT (`r_xbox_dxt_menus 0` turns it off) | 1/4 (opaque, from 16 bits) of each |
+| Texture uploads | pbgl knows from the first level that there will be mipmaps: one allocation instead of two and a copy | less fragmentation |
+
+Bugs fixed on the way: `glGenTextures` moved the texture table when it grew past a multiple of 256 and left the
+texture units pointing at the freed one (heap corruption on the next bind); `pbgl_tex_free` leaked the textures past
+`tex_count`; `DecodeFrameValue` read past the last key frame; `Skeletor_XboxPackAnim` could free an unset pointer in
+channels that the loader skips; `R_CountTextureMemory` only counted the last texture.
+
 Measured on 2026-10-23 with OpenMoHAA v0.82.1 **x86** (32-bit pointers, as on Xbox), with the data from the original CD
 plus patch 1.11. All 35 single-player maps were loaded and `meminfo` and `imagelist` were run after about 4000 frames.
 
@@ -121,7 +139,7 @@ single player.
 ## Bugs found in OpenMoHAA
 
 - `R_CountTextureMemory` (renderergl1/tr_image.c) uses `total_bytes =` instead of `+=`,
-  so `meminfo` only reports the last texture. That is why the CSV uses the data from `imagelist`.
+  so `meminfo` only reported the last texture (fixed on 2026-12-31). That is why the CSV uses the data from `imagelist`.
 
 ## Performance (m1l1, truck ride, 128 MB)
 

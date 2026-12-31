@@ -69,23 +69,16 @@ typedef struct {
 
 #ifdef NXDK
 // OGX MOHAA: once loaded, an animation's channels are packed into one block
-// (Skeletor_XboxPackAnim) and their frames into 16-bit fixed point:
-// - rotations keep x, y, z of the quaternion made to have w >= 0 (q and -q
-//   are the same rotation, and the blending in GetSlerpValue already flips
-//   signs), w is rebuilt when decoding (20 -> 10 bytes)
-// - positions are scaled per channel: the scale is a float stored right before
-//   the channel's first frame (16 -> 10 bytes)
-typedef struct {
-    short int nFrameNum;
-    short int nPrevFrameIndex;
-    short int q[3]; // quaternion x, y, z * 32767 (w >= 0)
-} skanGameFrameRotPacked;
+// (Skeletor_XboxPackAnim): rotations and positions as 16-bit key frames (see
+// skeletor_xbox_keys.h), a position channel's scale in the float right before its first
+// key, and value channels as skanGameFrame without the repeated values.
 
+// What the game reads of each frame, instead of the 48 bytes of skelAnimGameFrame_t
 typedef struct {
-    short int nFrameNum;
-    short int nPrevFrameIndex;
-    short int p[3]; // position / scale
-} skanGameFramePosPacked;
+    float    radius;
+    SkelVec3 delta;
+    float    angleDelta;
+} skelAnimXboxFrame_t;
 #endif
 
 typedef struct {
@@ -110,7 +103,12 @@ typedef struct skelAnimDataGameHeader_s {
     float                frameTime;
     skelChannelList_c    channelList;
     SkelVec3             bounds[2];
+#ifdef NXDK
+    skelAnimXboxFrame_t *m_frame;
+    byte                *xboxChannelData; // the block with all the channels
+#else
     skelAnimGameFrame_t *m_frame;
+#endif
     short int            nTotalChannels;
     skanChannelHdr       ary_channels[1];
 

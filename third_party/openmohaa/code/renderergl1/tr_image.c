@@ -458,7 +458,8 @@ R_Xbox_AllowDxt
 OGX MOHAA: which images may be stored as DXT. Everything the world and the
 models use (mipmapped or not) and the lightmaps; not the 2D images (menus,
 HUD, fonts), where block artifacts would show on flat colours and text.
-r_xbox_dxt 0 turns it off, r_xbox_dxt_lightmaps 0 keeps lightmaps at 16 bits.
+r_xbox_dxt 0 turns it off, r_xbox_dxt_lightmaps 0 keeps lightmaps at 16 bits,
+r_xbox_dxt_menus 0 keeps the big menu backgrounds as they are.
 ===============
 */
 // 2D images: menus, loading screens, HUD, fonts
@@ -475,12 +476,13 @@ static qboolean R_Xbox_IsUIImage(const char *name) {
 	return qfalse;
 }
 
-static int R_Xbox_AllowDxt(const char *name, qboolean isLightmap) {
-	static cvar_t *r_xbox_dxt, *r_xbox_dxt_lightmaps;
+static int R_Xbox_AllowDxt(const char *name, qboolean isLightmap, int width, int height) {
+	static cvar_t *r_xbox_dxt, *r_xbox_dxt_lightmaps, *r_xbox_dxt_menus;
 
 	if (!r_xbox_dxt) {
 		r_xbox_dxt           = ri.Cvar_Get("r_xbox_dxt", "1", CVAR_ARCHIVE | CVAR_LATCH);
 		r_xbox_dxt_lightmaps = ri.Cvar_Get("r_xbox_dxt_lightmaps", "1", CVAR_ARCHIVE | CVAR_LATCH);
+		r_xbox_dxt_menus     = ri.Cvar_Get("r_xbox_dxt_menus", "1", CVAR_ARCHIVE | CVAR_LATCH);
 	}
 	if (!r_xbox_dxt->integer) {
 		return qfalse;
@@ -502,6 +504,13 @@ static int R_Xbox_AllowDxt(const char *name, qboolean isLightmap) {
 	// nine per briefing, still loaded while the mission's map loads (unused
 	// images are freed only at the end of the next level's registration)
 	if (!Q_stricmpn(name, "textures/mohmenu/briefing/", 26)) {
+		return 2;
+	}
+	// menu backgrounds: photos of 256 KB to 1 MB each at 16 or 32 bits, which stay loaded
+	// for the rest of the level once a menu is opened during the game. Opening three
+	// menus in m4l3 left 1.2 MB free. The smaller pieces (buttons, text) are not touched
+	if (r_xbox_dxt_menus->integer && width * height >= 512 * 256
+		&& (!Q_stricmpn(name, "textures/mohmenu/", 17) || !Q_stricmpn(name, "textures/menu/", 14))) {
 		return 2;
 	}
 	// 2D images and internal ones ("*...")
@@ -823,6 +832,15 @@ static void Upload32(
 
 	R_LightScaleTexture (scaledBuffer, scaled_width, scaled_height, !numMipmaps);
 
+#ifdef NXDK
+	// OGX MOHAA: tell pbgl before the first level. It used to allocate room for that one,
+	// find out about the rest at the second, and then copy the texture to the heap and
+	// allocate it again: that broke up the free contiguous memory
+	if (numMipmaps) {
+		qglTexParameteri(GL_TEXTURE_2D, GL_EXPECT_MIPMAPS_PBGL, 1);
+	}
+#endif
+
 	*pUploadWidth = scaled_width;
 	*pUploadHeight = scaled_height;
 	*format = internalFormat;
@@ -1028,7 +1046,7 @@ image_t* R_CreateImageOld(
 	int i;
 	long		hash;
 
-	if (strlen(name) >= MAX_QPATH ) {
+	if (strlen(name) >= MAX_IMAGE_NAME ) {
 		ri.Error (ERR_DROP, "R_CreateImage: \"%s\" is too long\n", name);
 	}
 	if (!strncmp(name, "*lightmap", 9)) {
@@ -1105,7 +1123,7 @@ image_t* R_CreateImageOld(
 	}
 	else {
 #ifdef NXDK
-		r_xboxAllowDxt = R_Xbox_AllowDxt(name, isLightmap);
+		r_xboxAllowDxt = R_Xbox_AllowDxt(name, isLightmap, width, height);
 #endif
 		Upload32(
 			(unsigned int*)pic,
@@ -3168,7 +3186,7 @@ int R_CountTextureMemory() {
     total_bytes = 0;
 
     for (i = 0; i < tr.numImages; i++) {
-        total_bytes = tr.images[i].bytesUsed;
+        total_bytes += tr.images[i].bytesUsed;
     }
 
     return total_bytes;
