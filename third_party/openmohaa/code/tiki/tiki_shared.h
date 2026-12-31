@@ -237,9 +237,18 @@ typedef struct {
 
 typedef short int skelIndex_t;
 
+#ifdef NXDK
+// OGX MOHAA: names of surfaces and their shaders. The model files hold 64 characters
+// and so did the original game; MAX_QPATH is 256 in OpenMoHAA, and with five names in
+// each surface of each model a dtikisurface_t took 1308 bytes instead of 348
+#define TIKI_SURFACE_NAME_LENGTH 64
+#else
+#define TIKI_SURFACE_NAME_LENGTH MAX_QPATH
+#endif
+
 typedef struct skelSurfaceGame_s {
     int     ident;
-    char    name[MAX_QPATH];
+    char    name[TIKI_SURFACE_NAME_LENGTH];
     int     numTriangles;
     int     numVerts;
     vec4_t *pStaticXyz;
@@ -305,8 +314,8 @@ typedef struct tikiSurface_s {
 } tikiSurface_t;
 
 typedef struct dtikisurface_s {
-    char  name[MAX_QPATH];
-    char  shader[MAX_TIKI_SHADER][MAX_QPATH];
+    char  name[TIKI_SURFACE_NAME_LENGTH];
+    char  shader[MAX_TIKI_SHADER][TIKI_SURFACE_NAME_LENGTH];
     int   hShader[MAX_TIKI_SHADER];
     int   numskins;
     int   flags;

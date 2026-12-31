@@ -118,8 +118,8 @@ void TIKI_SetupIndividualSurface(const char *filename, dtikisurface_t *surf, con
                 "TIKI_SetupIndividualSurface: Too many skins defined for surface %s in %s.\n", loadsurf->name, filename
             );
         } else {
-            strncpy(surf->name, name, sizeof(surf->name));
-            strncpy(surf->shader[surf->numskins], loadsurf->shader[j], sizeof(surf->shader[surf->numskins]));
+            Q_strncpyz(surf->name, name, sizeof(surf->name));
+            Q_strncpyz(surf->shader[surf->numskins], loadsurf->shader[j], sizeof(surf->shader[surf->numskins]));
             surf->numskins++;
         }
     }

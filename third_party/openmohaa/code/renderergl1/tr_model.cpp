@@ -872,9 +872,14 @@ void R_AddSkelSurfaces(trRefEntity_t *ent)
     //
     // add morphs
     //
-    added = ri.SKEL_GetMorphWeightFrame(
-        skeletor, ent->e.frameInfo[0].index, ent->e.frameInfo[0].time, &skeletorMorphCache[skeletorMorphCacheIndex]
-    );
+    // OGX MOHAA: nothing checked the room left. A model has MAX_GLOBAL_FROM_LOCAL
+    // channels at most; without room, its face doesn't move in this frame
+    added = 0;
+    if (skeletorMorphCacheIndex + MAX_GLOBAL_FROM_LOCAL <= MAX_SKELMORPH) {
+        added = ri.SKEL_GetMorphWeightFrame(
+            skeletor, ent->e.frameInfo[0].index, ent->e.frameInfo[0].time, &skeletorMorphCache[skeletorMorphCacheIndex]
+        );
+    }
     ent->e.morphstart = skeletorMorphCacheIndex;
 
     if (added) {

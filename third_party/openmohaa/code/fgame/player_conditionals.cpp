@@ -1353,6 +1353,7 @@ qboolean Player::CondPainLocation(Conditional& condition)
         iLocationNum = HITLOC_L_FOOT;
     } else {
         Com_Printf("CondPainLocation: Unknown player hit location %s\n", sLocationName.c_str());
+        return qfalse;
     }
 
     return (pain_location == iLocationNum);

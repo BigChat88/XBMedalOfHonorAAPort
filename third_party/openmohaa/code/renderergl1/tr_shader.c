@@ -3837,7 +3837,22 @@ static void ScanAndLoadShaderFiles( void )
         buffers[i] = p;
     }
 
+#ifdef NXDK
+    {
+        // OGX MOHAA: this text stays in memory for good. Without comments and spaces it is
+        // much shorter, so keep a block of that size. Nothing points into it yet.
+        const int length  = COM_Compress(s_shaderText);
+        char     *compact = ri.Malloc(length + 1);
+
+        Com_Memcpy(compact, s_shaderText, length);
+        compact[length] = 0;
+        ri.Printf(PRINT_ALL, "Shader text: %ld KB, %d KB kept\n", sum / 1024, length / 1024);
+        ri.Free(s_shaderText);
+        s_shaderText = compact;
+    }
+#else
     COM_Compress(s_shaderText);
+#endif
     // free up memory
     ri.FS_FreeFileList(shaderFiles);
 }

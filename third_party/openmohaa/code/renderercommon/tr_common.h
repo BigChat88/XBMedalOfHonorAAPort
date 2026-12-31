@@ -50,8 +50,16 @@ typedef enum
 	IMGFLAG_GENNORMALMAP   = 0x0080,
 } imgFlags_t;
 
+#ifdef NXDK
+// OGX MOHAA: the table of images (tr.images) is static, and the game's names have 64
+// characters at most
+#define MAX_IMAGE_NAME	128
+#else
+#define MAX_IMAGE_NAME	MAX_QPATH
+#endif
+
 typedef struct image_s {
-	char		imgName[MAX_QPATH];		// game path, including extension
+	char		imgName[MAX_IMAGE_NAME];		// game path, including extension
 	int			width, height;				// source image
 	int			uploadWidth, uploadHeight;	// after power of two and picmip but not including clamp to MAX_TEXTURE_SIZE
 	GLuint		texnum;					// gl texture binding

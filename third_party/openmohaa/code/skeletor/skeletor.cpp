@@ -278,14 +278,9 @@ void skelAnimDataGameHeader_s::DeallocAnimData(skelAnimDataGameHeader_t *data)
 
 #ifdef NXDK
     if (data->flags & TAF_XBOX_PACKED) {
-        // one block for all the channels, starting at the first one; a position
-        // channel keeps its scale in the float before its frames
-        if (data->nTotalChannels > 0 && data->ary_channels[0].ary_frames) {
-            byte *block = (byte *)data->ary_channels[0].ary_frames;
-            if (GetBoneChannelType(data->channelList.ChannelName(skeletor_c::ChannelNames(), 0)) == CHANNEL_POSITION) {
-                block -= sizeof(float);
-            }
-            Skel_Free(block);
+        // one block for all the channels
+        if (data->xboxChannelData) {
+            Skel_Free(data->xboxChannelData);
         }
     } else
 #endif
@@ -1090,8 +1085,17 @@ float DecodeFrameValue(skanChannelHdr *channelFrames, int desiredFrameNum)
     frameSize = (sizeof(skanGameFrame) - sizeof(skanGameFrame::pChannelData) + sizeof(float));
 
     foundFrame = channelFrames->ary_frames;
+#ifdef NXDK
+    // OGX MOHAA: a channel without frames has no block
+    if (!foundFrame) {
+        return 0.0f;
+    }
+#endif
 
-    for (i = 0; i < channelFrames->nFramesInChannel; i++) {
+    // OGX MOHAA: stops at the last key frame. Upstream walked past it when the frame asked
+    // for was later, which can't happen while every frame has a key, but does without the
+    // repeated ones (Skeletor_XboxPackAnim)
+    for (i = 0; i < channelFrames->nFramesInChannel - 1; i++) {
         if (foundFrame->nFrameNum >= desiredFrameNum) {
             break;
         }

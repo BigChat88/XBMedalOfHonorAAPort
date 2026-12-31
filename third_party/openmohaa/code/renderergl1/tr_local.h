@@ -67,7 +67,13 @@ long myftol( float f );
 
 // 12 bits
 // see QSORT_SHADERNUM_SHIFT
+#ifdef NXDK
+// OGX MOHAA: the sort key of a surface has 11 bits for the shader (QSORT_SHADERNUM_SHIFT),
+// so more than 2048 can't be drawn anyway
+#define	MAX_SHADERS				4096
+#else
 #define	MAX_SHADERS				16384
+#endif
 
 //#define MAX_SHADER_STATES 2048
 #define MAX_STATES_PER_SHADER 32
@@ -1178,7 +1184,12 @@ void		R_Modellist_f (void);
 //====================================================
 extern	refimport_t		ri;
 
+#ifdef NXDK
+// OGX MOHAA: the map with the most images uses 692 (docs/memory-pc.csv)
+#define	MAX_DRAWIMAGES			1280
+#else
 #define	MAX_DRAWIMAGES			2048
+#endif
 #define	MAX_LIGHTMAPS			256
 #define	MAX_SKINS				1024
 #ifdef NXDK

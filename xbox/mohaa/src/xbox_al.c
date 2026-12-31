@@ -46,6 +46,9 @@
 #define XAL_MAX_BUFFERS 4096
 #define XAL_MAX_SOURCES 128
 #define XAL_MAX_QUEUE   64
+// The mixer needs a few KB. With no size given, a thread gets as much stack as the main
+// one (-stack in the Makefile, 1 MB), and the kernel takes all of it from the start
+#define XAL_STACK_SIZE  (64 * 1024)
 
 // IMA4 decode cache: direct mapped on (buffer, block)
 #define XAL_IMA_CACHE       32
@@ -396,7 +399,7 @@ ALC_API ALCboolean ALC_APIENTRY alcMakeContextCurrent(ALCcontext *context)
 {
     if (context && !xal_running && xal_out[0]) {
         xal_running = 1;
-        xal_thread = CreateThread(NULL, 0, xal_outputThread, NULL, 0, NULL);
+        xal_thread = CreateThread(NULL, XAL_STACK_SIZE, xal_outputThread, NULL, 0, NULL);
         if (!xal_thread) {
             xal_running = 0;
             return ALC_FALSE;
@@ -833,6 +836,8 @@ AL_API void AL_APIENTRY alSourcei(ALuint source, ALenum param, ALint value)
         switch (param) {
         case AL_BUFFER:
             if (value == 0) {
+                // nothing left to play: the mixer must not go on with the old buffer
+                s->state = s->state == AL_INITIAL ? AL_INITIAL : AL_STOPPED;
                 s->numQueued = 0;
                 s->isStatic = 0;
             } else {
